@@ -529,8 +529,6 @@ const R=[
 
 const T="3/5 3/5 4/4 3.5/4.5 4/4 5/3 4/4 5/3 4.5/3.5 5/3 5/3 4/4 4/4 4.5/3.5 5/3 5/3 4.5/3.5 4.5/3.5 3/5 4/4 4/4 3/5 4/4 3/5 3/5 3/5 3/5 4/4 4/4 4/4 4/4.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5".split(" ");
 const K="dsa-gate-tracker-v1",THEME_KEY="tracker-theme";
-// Progress is stored only under a user-specific key after authentication.
-// The old global K key is intentionally not used for account migration.
 const L={dsa:["DSA (A2Z)","--dsa"],nqt:["NQT sheet","--dsa"],gate:["GATE DA","--gate"],ga:["GA aptitude","--gate"]};
 const sp=s=>s?s.split(";").map(x=>({x,d:0})):[];
 const fresh=()=>({cur:1,sel:1,days:R.map((r,i)=>{const[g,d]=T[i].split("/");return{t:r[0],tm:"GATE ~"+g+"h · DSA ~"+d+"h",s:{dsa:sp(r[1]),nqt:sp(r[2]),gate:sp(r[3]),ga:sp(r[4])}}})});
@@ -549,8 +547,6 @@ function norm(x){
   return x;
 }
 
-// Never hydrate a signed-in account from the old shared browser key.
-// The correct account state is loaded after Supabase identifies the user.
 let S=fresh(),edit=false,confirmDel=0,rc=0;
 
 const $=id=>document.getElementById(id);
@@ -561,12 +557,10 @@ const setSyncStatus=m=>{const el=$("sync-status");if(el)el.textContent=m};
 const setAuthError=m=>{const el=$("auth-error");if(el)el.textContent=m||""};
 const userCacheKey=id=>USER_CACHE_PREFIX+id;
 const saveLocal=()=>{
-  // Cache only against the authenticated user's UUID. Never write progress
-  // to a shared key, which could leak it when another account signs in.
+  // Never persist tracker progress under a shared/global key.
   if(!currentUser)return;
-  try{
-    localStorage.setItem(userCacheKey(currentUser.id),JSON.stringify(S));
-  }catch(e){toast("Could not save locally: storage is full or blocked")}
+  try{localStorage.setItem(userCacheKey(currentUser.id),JSON.stringify(S))}
+  catch(e){toast("Could not save locally: storage is full or blocked")}
 };
 const scheduleCloudSave=()=>{
   if(!sb||!currentUser||!cloudReady)return;
@@ -594,58 +588,82 @@ function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");cle
 const SUPABASE_URL="https://neyzqgtkutabczwhctaz.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY="sb_publishable_pUwtd7SwKlKuSzlmZD3nSg_x-ds8J0W";
 
+const TABLE="user_tracker_data";
+let loadingUid=null; // uid whose data is loading or loaded; stops duplicate/racing loads
+
+function resetViewState(){
+  // Nothing from the previous account may stay in the DOM (export text, edit mode, etc.)
+  edit=false;confirmDel=0;
+  const t=$("ta");t.value="";t.hidden=true;
+  $("go").hidden=true;$("pick").hidden=true;$("msg").textContent="";
+}
 function showSignedOut(){
-  currentUser=null;cloudReady=false;clearTimeout(cloudTimer);
+  currentUser=null;cloudReady=false;loadingUid=null;clearTimeout(cloudTimer);
+  resetViewState();
+  $("auth-password").value="";
   $("auth-wrap").hidden=false;$("app-wrap").hidden=true;
   setSyncStatus("Signed out");
   S=fresh();render();
 }
-async function pullOrMigrate(user){
-  currentUser=user;cloudReady=false;
-  $("auth-wrap").hidden=true;$("app-wrap").hidden=false;
-  $("account-label").textContent=user.email||"Signed in";
-  setSyncStatus("Loading cloud data…");
-
-  const {data,error}=await sb.from("user_tracker_data").select("data").eq("user_id",user.id).maybeSingle();
+async function fetchRow(uid){
+  const {data,error}=await sb.from(TABLE).select("data").eq("user_id",uid).maybeSingle();
   if(error)throw error;
-
-  if(data&&data.data){
-    const cloudState=norm(data.data);
-    if(!cloudState)throw new Error("Cloud data is not a valid Tracker backup.");
-    S=cloudState;
-    saveLocal();
+  return data&&data.data?data.data:null;
+}
+async function pullOrMigrate(user){
+  if(loadingUid===user.id)return; // already loading/loaded for this exact user
+  clearTimeout(cloudTimer);       // never let a pending save from another user fire
+  loadingUid=user.id;cloudReady=false;currentUser=user;
+  S=fresh();resetViewState();     // drop any previous user's state immediately
+  $("auth-wrap").hidden=true;$("app-wrap").hidden=true; // stay hidden until loaded
+  setAuthError("");
+  try{
+    let raw=await fetchRow(user.id);
+    if(loadingUid!==user.id)return; // superseded by another sign-in/out
+    let state=null;
+    if(raw){
+      state=norm(raw);
+      if(!state)throw new Error("Cloud data is not a valid Tracker backup. It was NOT modified.");
+    }else{
+      // No cloud row: only THIS user's own UUID-scoped cache, else fresh. Never the old global key.
+      let initial=null;
+      try{initial=norm(JSON.parse(localStorage.getItem(userCacheKey(user.id))))}catch(e){}
+      // ignoreDuplicates = INSERT ... ON CONFLICT DO NOTHING: can never overwrite an existing row.
+      const {error:we}=await sb.from(TABLE).upsert(
+        {user_id:user.id,data:initial||fresh(),updated_at:new Date().toISOString()},
+        {onConflict:"user_id",ignoreDuplicates:true});
+      if(we)throw we;
+      raw=await fetchRow(user.id); // read back: if a row already existed it wins
+      if(loadingUid!==user.id)return;
+      if(!raw)throw new Error("Could not read back your row. Check the Row Level Security SELECT policy.");
+      state=norm(raw);
+      if(!state)throw new Error("Cloud data is not a valid Tracker backup. It was NOT modified.");
+    }
+    S=state;saveLocal();
+    $("account-label").textContent=user.email||"Signed in";
+    $("auth-wrap").hidden=true;$("app-wrap").hidden=false;
+    cloudReady=true;
     setSyncStatus("Synced");
-  }else{
-    // No cloud row yet: use only this exact account's private local cache.
-    // Do not import the legacy global key; it may belong to another account.
-    let initial=null;
-    try{initial=norm(JSON.parse(localStorage.getItem(userCacheKey(user.id))))}catch(e){}
-    S=initial||fresh();
-    const {error:writeError}=await sb.from("user_tracker_data").upsert({
-      user_id:user.id,data:S,updated_at:new Date().toISOString()
-    },{onConflict:"user_id"});
-    if(writeError)throw writeError;
-    try{
-      localStorage.setItem(userCacheKey(user.id),JSON.stringify(S));
-    }catch(e){}
-    setSyncStatus("First sync complete");
+    render();
+    if(S.sel)requestAnimationFrame(()=>reveal(S.sel,false));
+  }catch(error){
+    if(loadingUid!==user.id)return;
+    cloudReady=false;loadingUid=null;S=fresh();
+    setSyncStatus("Cloud connection error");
+    $("auth-wrap").hidden=false;$("app-wrap").hidden=true;
+    setAuthError("Could not load or sync your account data: "+(error&&error.message||error));
+    console.error(error);
   }
-  cloudReady=true;
-  render();
-  if(S.sel)requestAnimationFrame(()=>reveal(S.sel,false));
 }
 async function pushCloud(){
   if(!sb||!currentUser||!cloudReady)return;
+  const uid=currentUser.id;                       // pinned to the user who made the change
   const snapshot=JSON.parse(JSON.stringify(S));
   setSyncStatus("Syncing…");
-  const {error}=await sb.from("user_tracker_data").upsert({
-    user_id:currentUser.id,data:snapshot,updated_at:new Date().toISOString()
-  },{onConflict:"user_id"});
-  if(error){
-    setSyncStatus("Sync failed — saved on this device");
-    console.error("Tracker cloud sync failed:",error);
-    return;
-  }
+  const {error}=await sb.from(TABLE).upsert(
+    {user_id:uid,data:snapshot,updated_at:new Date().toISOString()},{onConflict:"user_id"});
+  if(!currentUser||currentUser.id!==uid)return;   // user changed mid-request
+  if(error){setSyncStatus("Sync failed — saved on this device");console.error("Tracker cloud sync failed:",error);return}
   lastCloudWrite=Date.now();
   setSyncStatus("All changes synced");
 }
@@ -658,10 +676,7 @@ async function initAuth(){
   sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
   $("google-login").onclick=async()=>{
     setAuthError("");
-    const {error}=await sb.auth.signInWithOAuth({
-      provider:"google",
-      options:{redirectTo:location.origin+location.pathname}
-    });
+    const {error}=await sb.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin+location.pathname}});
     if(error)setAuthError(error.message);
   };
   $("email-login").onclick=async()=>{
@@ -674,38 +689,29 @@ async function initAuth(){
     if(authBusy)return;authBusy=true;setAuthError("");
     const email=$("auth-email").value.trim(),password=$("auth-password").value;
     if(password.length<6){authBusy=false;setAuthError("Password must be at least 6 characters.");return}
-    const {data,error}=await sb.auth.signUp({
-      email,password,
-      options:{emailRedirectTo:location.origin+location.pathname}
-    });
+    const {data,error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});
     authBusy=false;
     if(error)setAuthError(error.message);
     else if(!data.session)setAuthError("Account created. Check your email to confirm, then sign in.");
   };
   $("signout").onclick=async()=>{
+    clearTimeout(cloudTimer);
+    try{await pushCloud()}catch(e){}   // flush any pending edit to this user's own row first
     cloudReady=false;
     const {error}=await sb.auth.signOut();
-    if(error){setSyncStatus("Sign out failed");toast(error.message);return}
+    if(error){setSyncStatus("Sign out failed");toast(error.message);cloudReady=!!currentUser;return}
     showSignedOut();
   };
-  sb.auth.onAuthStateChange(async(event,session)=>{
-    if(event==="SIGNED_OUT"||!session){showSignedOut();return}
-    if(event==="INITIAL_SESSION"||event==="SIGNED_IN"||event==="TOKEN_REFRESHED"){
-      if(currentUser?.id===session.user.id&&cloudReady)return;
-      try{await pullOrMigrate(session.user)}
-      catch(error){
-        cloudReady=false;setSyncStatus("Cloud connection error");
-        $("auth-wrap").hidden=false;$("app-wrap").hidden=true;
-        setAuthError("Could not load or sync your account data: "+error.message);
-      }
-    }
+  // Deferred with setTimeout so Supabase calls inside never deadlock the auth callback.
+  sb.auth.onAuthStateChange((event,session)=>{
+    setTimeout(()=>{
+      if(event==="SIGNED_OUT"||!session){showSignedOut();return}
+      if(["INITIAL_SESSION","SIGNED_IN","TOKEN_REFRESHED","USER_UPDATED"].includes(event))pullOrMigrate(session.user);
+    },0);
   });
   const {data:{session},error}=await sb.auth.getSession();
   if(error){setAuthError(error.message);return}
-  if(session){
-    try{await pullOrMigrate(session.user)}
-    catch(e){setAuthError("Could not load your account data: "+e.message);$("auth-wrap").hidden=false;$("app-wrap").hidden=true}
-  }else showSignedOut();
+  if(session)await pullOrMigrate(session.user);else showSignedOut();
 }
 
 /* ---------- Theme ---------- */
