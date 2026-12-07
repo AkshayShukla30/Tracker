@@ -578,7 +578,7 @@ function renderList(){
       <button class="dh" data-day="${n}" aria-expanded="${o}">
         <span class="dot">${ok?"✓":n}</span>
         <span class="dh-main">
-          <span class="d-title"><span class="t">Day ${n}: ${esc(d.t)}</span>${S.cur===n?'<span class="tag">Today</span>':""}</span>
+          <span class="d-title"><span class="t">Day ${n}</span>${S.cur===n?'<span class="tag">Today</span>':""}</span>
           ${d.tm?`<span class="mu d-sub">${esc(d.tm)}</span>`:""}
           ${!o&&k&&!ok?`<span class="mini"><i style="width:${pctOf(k,a.length)}%"></i></span>`:""}
         </span>
