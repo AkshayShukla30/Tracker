@@ -374,6 +374,21 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- Account / cloud sync ---------- */
+.auth-wrap { max-width: 480px; margin: 8vh auto 24px; padding: 16px; }
+.auth-card { background: var(--card); border: 1px solid var(--bd); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
+.auth-card h2 { margin: 0 0 6px; font-size: 20px; }
+.auth-card p { color: var(--mu); font-size: 13px; margin: 0 0 16px; }
+.auth-card label { display:block; font-size:13px; font-weight:600; margin:12px 0 5px; }
+.auth-card input { width:100%; min-height:44px; padding:9px 11px; font:inherit; font-size:16px; color:var(--tx); background:var(--sunk); border:1px solid var(--bd); border-radius:9px; }
+.auth-actions { display:grid; gap:9px; margin-top:14px; }
+.auth-actions button { width:100%; }
+.auth-error { color:#dc2626 !important; min-height:18px; margin-top:10px !important; }
+.account-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 12px; }
+.account-bar .mu { flex:1; min-width:180px; overflow-wrap:anywhere; }
+#app-wrap[hidden], #auth-wrap[hidden] { display:none !important; }
+
 </style>
 </head>
 <body>
@@ -385,7 +400,35 @@ textarea {
   </div>
 </header>
 
-<div class="wrap">
+
+<section class="auth-wrap" id="auth-wrap">
+  <div class="auth-card">
+    <h2>Tracker account</h2>
+    <p>Sign in to sync your study plan and progress across devices.</p>
+    <button class="p" id="google-login" type="button">Continue with Google</button>
+    <div style="text-align:center;color:var(--mu);font-size:13px;margin:12px 0">or use email</div>
+    <label for="auth-email">Email</label>
+    <input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">
+    <label for="auth-password">Password</label>
+    <input id="auth-password" type="password" autocomplete="current-password" placeholder="At least 6 characters">
+    <div class="auth-actions">
+      <button class="p" id="email-login" type="button">Sign in</button>
+      <button id="email-signup" type="button">Create account</button>
+    </div>
+    <p class="auth-error" id="auth-error" role="status" aria-live="polite"></p>
+    <p>For a new account, check your email if confirmation is enabled in Supabase.</p>
+  </div>
+</section>
+<div id="app-wrap" hidden>
+  <div class="wrap" style="padding-top:8px">
+    <div class="account-bar">
+      <span class="mu" id="account-label">Signed in</span>
+      <span class="mu" id="sync-status" role="status">Connecting…</span>
+      <button id="signout" type="button">Sign out</button>
+    </div>
+  </div>
+
+  <div class="wrap">
   <div class="layout">
     <aside class="side">
       <section class="card" id="summary" aria-label="Progress"></section>
@@ -416,8 +459,10 @@ textarea {
     <main id="list"></main>
   </div>
 </div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const R=[
 ["Number logic basics","Count Digits;Reverse Number;Palindrome;GCD/HCF;Armstrong;Print Divisors;Check Prime","Number Logic & Primes: first 9","Counting (P&C)","Quant: %, ratio, proportion"],
@@ -484,6 +529,7 @@ const R=[
 
 const T="3/5 3/5 4/4 3.5/4.5 4/4 5/3 4/4 5/3 4.5/3.5 5/3 5/3 4/4 4/4 4.5/3.5 5/3 5/3 4.5/3.5 4.5/3.5 3/5 4/4 4/4 3/5 4/4 3/5 3/5 3/5 3/5 4/4 4/4 4/4 4/4.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5".split(" ");
 const K="dsa-gate-tracker-v1",THEME_KEY="tracker-theme";
+const LEGACY_MIGRATION_KEY=K+"-legacy-migrated";
 const L={dsa:["DSA (A2Z)","--dsa"],nqt:["NQT sheet","--dsa"],gate:["GATE DA","--gate"],ga:["GA aptitude","--gate"]};
 const sp=s=>s?s.split(";").map(x=>({x,d:0})):[];
 const fresh=()=>({cur:1,sel:1,days:R.map((r,i)=>{const[g,d]=T[i].split("/");return{t:r[0],tm:"GATE ~"+g+"h · DSA ~"+d+"h",s:{dsa:sp(r[1]),nqt:sp(r[2]),gate:sp(r[3]),ga:sp(r[4])}}})});
@@ -506,8 +552,27 @@ let S=null,edit=false,confirmDel=0,rc=0;
 try{S=norm(JSON.parse(localStorage.getItem(K)))}catch(e){}
 if(!S)S=fresh();
 
-const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){toast("Could not save: storage is full or blocked")}};
 const $=id=>document.getElementById(id);
+let sb=null,currentUser=null,cloudReady=false,cloudTimer=null,authBusy=false;
+let lastCloudWrite=0;
+const USER_CACHE_PREFIX=K+"-user-";
+const setSyncStatus=m=>{const el=$("sync-status");if(el)el.textContent=m};
+const setAuthError=m=>{const el=$("auth-error");if(el)el.textContent=m||""};
+const userCacheKey=id=>USER_CACHE_PREFIX+id;
+const saveLocal=()=>{
+  try{
+    localStorage.setItem(K,JSON.stringify(S));
+    if(currentUser)localStorage.setItem(userCacheKey(currentUser.id),JSON.stringify(S));
+  }catch(e){toast("Could not save locally: storage is full or blocked")}
+};
+const scheduleCloudSave=()=>{
+  if(!sb||!currentUser||!cloudReady)return;
+  clearTimeout(cloudTimer);
+  setSyncStatus("Changes pending…");
+  cloudTimer=setTimeout(pushCloud,700);
+};
+const save=()=>{saveLocal();scheduleCloudSave()};
+
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const all=d=>[].concat(...Object.values(d.s));
 const pctOf=(a,b)=>b?Math.round(a/b*100):0;
@@ -520,6 +585,131 @@ function count(keys){
 
 let tt;
 function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("show"),2200)}
+
+/* ---------- Supabase authentication and per-account cloud sync ---------- */
+/* Replace these two public frontend settings with your own Supabase values. */
+const SUPABASE_URL="https://neyzqgtkutabczwhctaz.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY="sb_publishable_pUwtd7SwKlKuSzlmZD3nSg_x-ds8J0W";
+
+function showSignedOut(){
+  currentUser=null;cloudReady=false;clearTimeout(cloudTimer);
+  $("auth-wrap").hidden=false;$("app-wrap").hidden=true;
+  setSyncStatus("Signed out");
+  S=fresh();render();
+}
+async function pullOrMigrate(user){
+  currentUser=user;cloudReady=false;
+  $("auth-wrap").hidden=true;$("app-wrap").hidden=false;
+  $("account-label").textContent=user.email||"Signed in";
+  setSyncStatus("Loading cloud data…");
+
+  const {data,error}=await sb.from("user_tracker_data").select("data").eq("user_id",user.id).maybeSingle();
+  if(error)throw error;
+
+  if(data&&data.data){
+    const cloudState=norm(data.data);
+    if(!cloudState)throw new Error("Cloud data is not a valid Tracker backup.");
+    S=cloudState;
+    saveLocal();
+    setSyncStatus("Synced");
+  }else{
+    let initial=null;
+    try{initial=norm(JSON.parse(localStorage.getItem(userCacheKey(user.id))))}catch(e){}
+    if(!initial){
+      const migrated=localStorage.getItem(LEGACY_MIGRATION_KEY)==="1";
+      if(!migrated){
+        try{initial=norm(JSON.parse(localStorage.getItem(K)))}catch(e){}
+      }
+    }
+    S=initial||fresh();
+    const {error:writeError}=await sb.from("user_tracker_data").upsert({
+      user_id:user.id,data:S,updated_at:new Date().toISOString()
+    },{onConflict:"user_id"});
+    if(writeError)throw writeError;
+    try{
+      localStorage.setItem(userCacheKey(user.id),JSON.stringify(S));
+      localStorage.setItem(LEGACY_MIGRATION_KEY,"1");
+      localStorage.setItem(K,JSON.stringify(S));
+    }catch(e){}
+    setSyncStatus("First sync complete");
+  }
+  cloudReady=true;
+  render();
+  if(S.sel)requestAnimationFrame(()=>reveal(S.sel,false));
+}
+async function pushCloud(){
+  if(!sb||!currentUser||!cloudReady)return;
+  const snapshot=JSON.parse(JSON.stringify(S));
+  setSyncStatus("Syncing…");
+  const {error}=await sb.from("user_tracker_data").upsert({
+    user_id:currentUser.id,data:snapshot,updated_at:new Date().toISOString()
+  },{onConflict:"user_id"});
+  if(error){
+    setSyncStatus("Sync failed — saved on this device");
+    console.error("Tracker cloud sync failed:",error);
+    return;
+  }
+  lastCloudWrite=Date.now();
+  setSyncStatus("All changes synced");
+}
+async function initAuth(){
+  if(!window.supabase){setAuthError("Could not load the Supabase library. Check your internet connection.");return}
+  if(SUPABASE_URL.startsWith("PASTE_")||SUPABASE_PUBLISHABLE_KEY.startsWith("PASTE_")){
+    setAuthError("Add your Supabase Project URL and Publishable key in the configuration section of index.html.");
+    return;
+  }
+  sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+  $("google-login").onclick=async()=>{
+    setAuthError("");
+    const {error}=await sb.auth.signInWithOAuth({
+      provider:"google",
+      options:{redirectTo:location.origin+location.pathname}
+    });
+    if(error)setAuthError(error.message);
+  };
+  $("email-login").onclick=async()=>{
+    if(authBusy)return;authBusy=true;setAuthError("");
+    const email=$("auth-email").value.trim(),password=$("auth-password").value;
+    const {error}=await sb.auth.signInWithPassword({email,password});
+    authBusy=false;if(error)setAuthError(error.message);
+  };
+  $("email-signup").onclick=async()=>{
+    if(authBusy)return;authBusy=true;setAuthError("");
+    const email=$("auth-email").value.trim(),password=$("auth-password").value;
+    if(password.length<6){authBusy=false;setAuthError("Password must be at least 6 characters.");return}
+    const {data,error}=await sb.auth.signUp({
+      email,password,
+      options:{emailRedirectTo:location.origin+location.pathname}
+    });
+    authBusy=false;
+    if(error)setAuthError(error.message);
+    else if(!data.session)setAuthError("Account created. Check your email to confirm, then sign in.");
+  };
+  $("signout").onclick=async()=>{
+    cloudReady=false;
+    const {error}=await sb.auth.signOut();
+    if(error){setSyncStatus("Sign out failed");toast(error.message);return}
+    showSignedOut();
+  };
+  sb.auth.onAuthStateChange(async(event,session)=>{
+    if(event==="SIGNED_OUT"||!session){showSignedOut();return}
+    if(event==="INITIAL_SESSION"||event==="SIGNED_IN"||event==="TOKEN_REFRESHED"){
+      if(currentUser?.id===session.user.id&&cloudReady)return;
+      try{await pullOrMigrate(session.user)}
+      catch(error){
+        cloudReady=false;setSyncStatus("Cloud connection error");
+        $("auth-wrap").hidden=false;$("app-wrap").hidden=true;
+        setAuthError("Could not load or sync your account data: "+error.message);
+      }
+    }
+  });
+  const {data:{session},error}=await sb.auth.getSession();
+  if(error){setAuthError(error.message);return}
+  if(session){
+    try{await pullOrMigrate(session.user)}
+    catch(e){setAuthError("Could not load your account data: "+e.message);$("auth-wrap").hidden=false;$("app-wrap").hidden=true}
+  }else showSignedOut();
+}
 
 /* ---------- Theme ---------- */
 const svg=d=>`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -713,8 +903,11 @@ $("rst").onclick=()=>{
 };
 
 /* ---------- Start ---------- */
+/* Keep the tracker hidden until the signed-in account's data has been loaded. */
 render();
-if(S.sel)requestAnimationFrame(()=>reveal(S.sel,false));
+initAuth();
+
+window.addEventListener("online",()=>{if(currentUser&&cloudReady)pushCloud()});
 
 /* Service worker: when a new version is deployed, reload once so the latest page shows */
 if("serviceWorker" in navigator){
