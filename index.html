@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tracker</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tracker">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#c2410c">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root {
+  --bg: #f6f5f0;
+  --card: #ffffff;
+  --sunk: #faf9f5;
+  --tx: #1c1b18;
+  --mu: #6e6b63;
+  --bd: #e2dfd5;
+  --ac: #c2410c;
+  --ac-soft: rgba(194, 65, 12, 0.1);
+  --ok: #15803d;
+  --ok-soft: rgba(21, 128, 61, 0.14);
+  --dsa: #2563eb;
+  --gate: #9333ea;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --radius: 14px;
+  --hdr: 56px;
+  --tap: 40px;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #121110; --card: #1d1c1a; --sunk: #181715; --tx: #ecebe6; --mu: #9b988f; --bd: #2e2c28;
+  --ac: #fb923c; --ac-soft: rgba(251, 146, 60, 0.15); --ok: #4ade80; --ok-soft: rgba(74, 222, 128, 0.15);
+  --dsa: #60a5fa; --gate: #c084fc; --shadow: 0 1px 3px rgba(0, 0, 0, 0.3); color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121110; --card: #1d1c1a; --sunk: #181715; --tx: #ecebe6; --mu: #9b988f; --bd: #2e2c28;
+    --ac: #fb923c; --ac-soft: rgba(251, 146, 60, 0.15); --ok: #4ade80; --ok-soft: rgba(74, 222, 128, 0.15);
+    --dsa: #60a5fa; --gate: #c084fc; --shadow: 0 1px 3px rgba(0, 0, 0, 0.3); color-scheme: dark;
+  }
+}
+@media (pointer: coarse) { :root { --tap: 44px; } }
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--tx);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+
+/* ---------- Header ---------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--bd);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.topbar-in {
+  max-width: 1200px;
+  margin: 0 auto;
+  height: var(--hdr);
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+h1 { font-size: 19px; font-weight: 700; margin: 0; letter-spacing: -0.02em; }
+.hdr-stat { margin-left: auto; color: var(--mu); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.icon-btn { width: var(--tap); padding: 0; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
+
+/* ---------- Layout ---------- */
+.wrap { max-width: 1200px; margin: 0 auto; padding: 16px; }
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "summary" "nav" "list" "backup";
+  gap: 14px;
+}
+#summary { grid-area: summary; }
+#navCard { grid-area: nav; }
+#list    { grid-area: list; min-width: 0; }
+#backup  { grid-area: backup; }
+
+@media (min-width: 820px) {
+  .wrap { padding: 24px; }
+  .topbar-in { padding: 0 24px; }
+  h1 { font-size: 21px; }
+  .layout {
+    grid-template-columns: 320px minmax(0, 1fr);
+    grid-template-areas: "side list";
+    gap: 24px;
+    align-items: start;
+  }
+  .side {
+    grid-area: side;
+    position: sticky;
+    top: calc(var(--hdr) + env(safe-area-inset-top, 0px) + 20px);
+    max-height: calc(100vh - var(--hdr) - env(safe-area-inset-top, 0px) - 40px);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    scrollbar-width: thin;
+  }
+}
+@media (min-width: 1100px) {
+  .layout { grid-template-columns: 360px minmax(0, 1fr); gap: 28px; }
+}
+/* On mobile the sidebar wrapper must not create its own box, so its cards can sit in different grid rows */
+@media (max-width: 819.98px) { .side { display: contents; } }
+
+/* ---------- Cards & common ---------- */
+.card {
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+.card-title { font-weight: 600; font-size: 14px; margin: 0 0 10px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sp { justify-content: space-between; }
+.mu { color: var(--mu); font-size: 13px; }
+
+button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  min-height: var(--tap);
+  border: 1px solid var(--bd);
+  background: var(--card);
+  color: var(--tx);
+  border-radius: 10px;
+  padding: 0 14px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  touch-action: manipulation;
+}
+@media (hover: hover) {
+  button:hover { border-color: var(--ac); background: var(--ac-soft); }
+  button.p:hover { background: var(--ac); opacity: 0.9; }
+}
+button:focus-visible, .chip:focus-visible, .dh:focus-visible, input:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
+}
+button.p { background: var(--ac); color: #fff; border-color: var(--ac); }
+button.danger { color: #dc2626; }
+.row.grow > button { flex: 1 1 auto; }
+
+/* ---------- Summary ---------- */
+.big { font-size: 17px; font-weight: 700; }
+.pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: var(--sunk);
+  border: 1px solid var(--bd);
+  color: var(--mu);
+  white-space: nowrap;
+}
+.stat { margin: 14px 0 0; }
+.stat-label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.bar { height: 9px; background: var(--bd); border-radius: 99px; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 99px; transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
+
+/* ---------- Day navigator ---------- */
+.nav-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+.legend { display: flex; gap: 10px; font-size: 12px; color: var(--mu); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.days-nav {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding: 3px 3px 8px;
+  margin: 0 -3px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.chip {
+  flex: 0 0 auto;
+  min-width: var(--tap);
+  height: var(--tap);
+  scroll-snap-align: start;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--tx);
+  font-size: 13px;
+  font-weight: 600;
+  position: relative;
+  padding: 0;
+  cursor: pointer;
+}
+.chip.part { background: var(--ac-soft); border-color: transparent; }
+.chip.done { background: var(--ok); color: #fff; border-color: var(--ok); }
+.chip.sel { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--ac); }
+.chip.cur::after {
+  content: "";
+  position: absolute;
+  top: 4px; right: 4px;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--ac);
+}
+.chip.done.cur::after { background: #fff; }
+@media (min-width: 820px) {
+  .days-nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+    overflow: visible;
+    padding: 3px;
+  }
+  .chip { min-width: 0; height: 36px; }
+}
+
+/* ---------- Day list ---------- */
+.dr {
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: var(--radius);
+  margin-bottom: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  scroll-margin-top: calc(var(--hdr) + env(safe-area-inset-top, 0px) + 12px);
+  transition: border-color 0.2s;
+}
+.dr.open { border-color: var(--ac); }
+.dh {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (hover: hover) { .dh:hover { background: var(--sunk); } }
+.dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bd);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.dr.ok .dot { background: var(--ok); color: #fff; border-color: var(--ok); }
+.dr.open:not(.ok) .dot { border-color: var(--ac); color: var(--ac); background: var(--ac-soft); }
+.dh-main { flex: 1; min-width: 0; display: block; }
+.d-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; font-size: 15px; line-height: 1.35; }
+.d-title .t { min-width: 0; overflow-wrap: anywhere; }
+.d-sub { display: block; margin-top: 2px; }
+.mini { display: block; height: 3px; background: var(--bd); border-radius: 99px; overflow: hidden; margin-top: 8px; max-width: 220px; }
+.mini i { display: block; height: 100%; background: var(--ok); }
+.dr.ok .pill { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+.chev { display: inline-block; transition: transform 0.2s; margin-left: 4px; }
+.dr.open .chev { transform: rotate(90deg); }
+.tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--ac);
+  color: #fff;
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+.db { padding: 14px; border-top: 1px solid var(--bd); }
+.sec-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; align-items: start; }
+@media (min-width: 600px) and (max-width: 819.98px), (min-width: 1180px) {
+  .sec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.sec { background: var(--sunk); border: 1px solid var(--bd); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.sec h3 {
+  font-size: 12px;
+  font-weight: 700;
+  margin: 2px 0 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+label.it {
+  display: flex;
+  gap: 12px;
+  padding: 9px 0;
+  min-height: var(--tap);
+  border-bottom: 1px solid var(--bd);
+  align-items: flex-start;
+  cursor: pointer;
+  font-size: 14px;
+}
+label.it:last-child { border-bottom: none; }
+label.it input { width: 20px; height: 20px; margin: 1px 0 0; flex: 0 0 auto; accent-color: var(--ok); cursor: pointer; }
+label.it span { min-width: 0; overflow-wrap: anywhere; }
+label.it.d span { text-decoration: line-through; color: var(--mu); }
+
+/* ---------- Edit mode ---------- */
+.ed, textarea {
+  font: inherit;
+  font-size: 16px; /* 16px stops iOS from zooming in on focus */
+  color: var(--tx);
+  background: var(--card);
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+}
+.ed { flex: 1; min-width: 0; min-height: var(--tap); padding: 6px 10px; }
+@media (min-width: 820px) and (pointer: fine) { .ed { font-size: 14px; } }
+.er { display: flex; gap: 6px; padding: 4px 0; }
+.er button { flex: 0 0 auto; width: var(--tap); padding: 0; }
+.edit-fields { display: grid; gap: 6px; margin-bottom: 10px; }
+.edit-fields .ed { width: 100%; }
+
+textarea {
+  display: block;
+  width: 100%;
+  height: 120px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  background: var(--sunk);
+  resize: vertical;
+}
+@media (pointer: coarse) { textarea { font-size: 16px; } }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translate(-50%, 30px);
+  background: var(--tx);
+  color: var(--bg);
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s;
+  z-index: 20;
+  max-width: calc(100vw - 32px);
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <h1>Tracker</h1>
+    <span class="hdr-stat" id="hdr-stat"></span>
+    <button class="icon-btn" id="theme" aria-label="Change theme" title="Theme"></button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="layout">
+    <aside class="side">
+      <section class="card" id="summary" aria-label="Progress"></section>
+      <section class="card" id="navCard" aria-label="Jump to a day">
+        <div class="nav-head">
+          <span class="card-title" style="margin:0">All days</span>
+          <span class="legend"><span><i style="background:var(--ok)"></i>Done</span><span><i style="background:var(--ac-soft);outline:1px solid var(--ac)"></i>Started</span></span>
+        </div>
+        <div class="days-nav" id="nav"></div>
+      </section>
+      <section class="card" id="backup" aria-label="Data and backup">
+        <div class="card-title">Data &amp; Backup</div>
+        <div class="row grow">
+          <button id="exp">Export</button>
+          <button id="imp">Import</button>
+          <button id="rst" class="danger">Reset</button>
+        </div>
+        <input type="file" id="file" accept="application/json,.json,.txt" hidden>
+        <textarea id="ta" hidden spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="p" id="go" hidden>Apply import</button>
+          <button id="pick" hidden>Choose file…</button>
+          <span class="mu" id="msg"></span>
+        </div>
+      </section>
+    </aside>
+
+    <main id="list"></main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const R=[
+["Number logic basics","Count Digits;Reverse Number;Palindrome;GCD/HCF;Armstrong;Print Divisors;Check Prime","Number Logic & Primes: first 9","Counting (P&C)","Quant: %, ratio, proportion"],
+["Primes, Maths, Power","Prime Factors;Sieve;Count Primes;Pow(x,n);All Divisors (optimal)","Number Logic & Primes: remaining 9","Probability basics, independence","Quant: averages, mean/median/mode"],
+["Sorting + Array basics","Selection Sort;Bubble Sort;Insertion Sort;Merge Sort;Quick Sort;Recursive Bubble;Recursive Insertion;Largest Element;2nd Largest;Is Sorted;Remove Dups Sorted;Left Rotate 1;Left Rotate D;Move Zeros","Sorting & BS: sorting questions","Conditional, joint, marginal, Bayes","Quant: profit-loss, SI/CI"],
+["Arrays: easy","Linear Search;Union Sorted Arrays;Missing Number;Max Consecutive Ones;Single Number (XOR);Longest Subarray Sum K (+ve);Longest Subarray Sum K (+/-);Two Sum;Sort 0s 1s 2s","Arrays & Rearrangement: Q1-5","Mean, median, mode, SD + revision","Quant: time-work, speed-distance"],
+["Arrays: medium","Majority Element;Kadane;Print Max Subarray;Stock Buy/Sell;Rearrange by Sign;Next Permutation;Leaders;Longest Consecutive Seq","Arrays & Rearrangement: Q6-10","Random variable, PMF, expectation, Bernoulli, Binomial","Quant: number system, cryptarithm"],
+["Arrays: medium+","Set Matrix Zeroes;Rotate Matrix 90;Spiral Matrix;Subarray Sum = K;Pascal Triangle;Majority II;3Sum;4Sum","Arrays & Rearrangement: remaining 6","Variance, covariance, correlation, cond. E/Var","Quant: exponents, logs, equations"],
+["Hashing + Arrays leftover","Count Frequencies;High/Low Freq Element;Hashing leftovers (6);Merge Intervals;Merge Sorted No Extra Space;Repeating & Missing (H);Count Inversions (H);Reverse Pairs (H);Max Product Subarray (H)","Frequency Counting & Hashing: all 10","Continuous RV, PDF, CDF, Uniform","Quant: series (AP, GP)"],
+["Revision + Mock 1","Redo Day 1-7 wrong questions;Mock 1: 2 coding Qs, 60-90 min, timer","","Exponential","Quant: counting, permutation, probability"],
+["Binary Search basics","Binary Search;Lower Bound;Upper Bound;Search Insert Position;Floor/Ceil;First/Last Occurrence;Count Occurrences;Rotated Search I;Rotated Search II","Sorting & BS: first 6","Poisson + revision","Quant: geometry, mensuration, % change"],
+["Binary Search: more","Min in Rotated;Rotation Count;Single Element Sorted;Peak Element;Sqrt (BS);Nth Root;Koko Bananas;Min Days Bouquets;Smallest Divisor;Ship Capacity;Kth Missing Positive","Sorting & BS: remaining 7","Normal, standard normal","Quant: mixed timed set"],
+["Binary Search: hard","Aggressive Cows (H);Book Allocation (H);Painter's Partition (H);Split Array Largest Sum (H);Median of 2 Sorted (H);Kth of 2 Sorted (H);Row with Max 1s;Search 2D I;Search 2D II;Peak Element II (H)","Matrices: first 3 + leftover BS","Joint PDF, marginal, conditional PDF + revision","DI: tables"],
+["Strings 1","Remove Outer Parentheses;Reverse Words;Largest Odd Number;Longest Common Prefix;Isomorphic Strings;Rotate String;Valid Anagram;Sort Chars by Frequency","Strings & Text: first 7","CLT, sampling distribution","DI: bar, pie, line charts"],
+["Strings 2","Max Nesting Depth;Roman to Integer;atoi;Count Substrings;Longest Palindromic Substring;Sum of Beauty (H);Reverse Each Word","Strings & Text: Q8-14","Chi-square and t-distribution","DI: mixed set"],
+["Strings 3 + revision","Strings leftovers;2 extra anagram/frequency problems","Strings & Text: remaining 7","Confidence interval + revision","Verbal: analogies, word relations"],
+["Recursion 1","Print Subsequences;Count Subseq Sum K;Combination Sum I;Combination Sum II;Subset Sum I;Subsets II;Permutations;Generate Parentheses","Backtracking questions (DP & Backtracking section)","z-test, t-test + revision","Verbal: grammar"],
+["Recursion 2","Phone Letter Combos;Palindrome Partitioning;Word Break;Kth Permutation;N-Queens (H);Rat in a Maze (H);M-Coloring (H);Sudoku Solver (H)","Backtracking: remaining","Chi-squared test + revision","Verbal: sentence completion, vocab"],
+["Bit manipulation","i-th Bit Set;Set/Clear/Toggle Bit;Remove Last Set Bit;Power of Two;Count Set Bits;Swap (XOR);Divide Two Integers;Min Bit Flips;Single Number II;Single Number III;XOR in Range","Bit Manipulation: all 6","Probability: full revision","Verbal: inference, critical reasoning"],
+["Greedy","Assign Cookies;Lemonade Change;Valid Paren String;Jump Game I;Jump Game II;N Meetings;Job Sequencing;Candy;Fractional Knapsack;Min Platforms;Insert Interval;Non-overlapping Intervals","Greedy, Intervals & Heaps: all 5","Probability: mixed test","Verbal: reading comprehension"],
+["Sliding window 1","Max Consecutive Ones III;Longest Substr No Repeat;Fruit Into Baskets;Longest Repeating Char Replace;Max Points from Cards","Prefix Sums & Sliding Windows: first 6","LA: vector spaces, subspaces, independence","Verbal: phrasal verbs, idioms"],
+["Sliding window 2","Binary Subarrays With Sum;Nice Subarrays;Substrings with All 3 Chars;Longest Substr At Most K Distinct","Prefix/Sliding: Q7-12","LA: matrices, systems, rank, det, LU","Verbal: para jumble + mixed set"],
+["Sliding window 3","Subarrays with K Different Integers (H);Min Window Substring (H)","Prefix/Sliding: remaining 6 (spend more time here)","LA: eigenvalues and eigenvectors I","Logical: puzzles, seating"],
+["Revision + Mock 2","Redo Day 9-21 wrong questions;Mock 2 (CodeVita style): 1 tough + 1 NQT, 120 min;Start 1 CodeVita PYQ daily","","LA: eigen II, special matrices, Gram matrix","Logical: statements, conditionals, functions"],
+["Stack / Queue 1","Stack using Array;Queue using Array;Queue using Stacks;Stack using Queues;Valid Parentheses;Min Stack;Next Greater I;Next Greater II;Next Smaller;Trapping Rain Water","Parentheses & Monotonic Stacks: all 5","LA: projection matrices, quadratic forms","Logical: syllogism, Venn"],
+["Stack / Queue 2 + Matrices","Sum of Subarray Minimums (H);Asteroid Collision;Remove K Digits;Largest Rectangle Histogram (H);Sliding Window Max (H);Stock Span;Celebrity Problem","Matrices: remaining + Scenario-based: all 3","LA: SVD + LA test","Spatial: paper folding, cutting"],
+["DP basics 1","Climbing Stairs;Frog Jump;Frog Jump K;Max Non-Adjacent Sum;House Robber II;Ninja's Training;Unique Paths I;Unique Paths II;Min Path Sum;Triangle","DP & Backtracking: first 6 DP","Calculus: limits, continuity, differentiability","Spatial: cubes, dice"],
+["DP basics 2 (knapsack)","Subset Sum K;Partition Equal Subset;Min Abs Diff Partition;Count Subsets Sum K;Target Sum;0/1 Knapsack;Min Coins;Coin Change II","DP: Q7-12","Calculus: maxima, minima, optimization","Spatial: cross-sections, patterns, figure series"],
+["DP on strings","LCS;Longest Common Substring;Longest Palindromic Subseq;Min Insertions for Palindrome;Edit Distance;Distinct Subsequences;LIS","DP: remaining 5","Calculus: Taylor, series + test","GA timed sets (CS GA PYQs): 2-3"],
+["Graph / Grid basics","BFS;DFS;Number of Provinces;Number of Islands;Flood Fill;Rotten Oranges;Surrounded Regions","Graph & Grid Traversal: all 5","ML: regression, gradient descent, ridge","GA timed sets: 2-3"],
+["Mock 3 (full NQT format)","Full coding mock: 90 min, NQT format, no hints","3-4 new coding problems from NQT sheet","ML: logistic, linear classifiers, perceptron","GA timed sets: 2-3"],
+["Mock review + weak topics","Redo Mock 3 wrong questions;3 weakest topics x 5 questions","Weak-topic NQT leftovers","ML: naive Bayes, LDA, kNN","GA timed sets + mistake list"],
+["Heaps 1","Min/Max Heap;Heapify;Heap Sort;Kth Largest;Kth Smallest;Sort K-Sorted Array;Merge K Sorted Lists;Replace Elements by Rank;Task Scheduler","","ML: SVM","GA 18 min"],
+["Heaps 2","Hands of Straights;Design Twitter;Connect N Ropes;Kth Largest in Stream;Max Sum Combination;Median from Data Stream (H);Top K Frequent","","ML: decision trees, cross-validation, metrics","GA 18 min"],
+["Tries","Implement Trie;Implement Trie II;Longest Word with All Prefixes;Distinct Substrings;Max XOR of Two Numbers;Max XOR With Element From Array (H)","","ML: neural networks","GA 18 min"],
+["Strings (advanced)","Z-Function;KMP / LPS;Rabin-Karp;Min Chars Front for Palindrome;Count and Say;Shortest Palindrome;Repeated String Match","","ML: k-means, hierarchical clustering","GA 18 min"],
+["DP 1D / 2D leftovers","Min/Max Falling Path Sum;Cherry Pickup II (H);Unbounded Knapsack;Rod Cutting;LCS variants (revision)","","ML: PCA, dimensionality reduction","GA 18 min"],
+["DP on strings 2","Print LCS;Shortest Common Supersequence;Wildcard Matching (H);Min Insertions/Deletions A to B;Palindromic Substrings variants","","ML: PYQ test + weak topics","GA 18 min"],
+["Linked List 1","Intro + Insert/Delete;Reverse LL (iter + rec);Middle of LL;Merge Two Sorted Lists;Detect Loop;Loop Start Point;Loop Length;Palindrome LL","","PDSA: Python (lists, dicts, sets, closures)","GA 18 min"],
+["Linked List 2","Remove N-th from End;Delete Middle;Odd Even LL;Sort LL;Sort LL 0s 1s 2s;Intersection of Two LLs;Add 1 to LL Number;Add Two Numbers","","PDSA: recursion and code tracing","GA 18 min"],
+["Linked List 3 + DLL + Stack","Delete All Key Occurrences in DLL;Pairs with Sum in DLL;Remove Dups Sorted DLL;Reverse Nodes in K-Group (H);Rotate List;Flatten LL;Infix to Postfix;Prefix to Infix;Sum of Subarray Ranges","","PDSA: stacks, queues, linked lists","GA 18 min"],
+["Binary Trees 1","Inorder/Preorder/Postorder;Level Order;Iterative Traversals;Max Depth;Balanced Binary Tree;Diameter;Max Path Sum;Same Tree;Zigzag Level Order","","PDSA: trees, traversals","GA 18 min"],
+["Binary Trees 2","Boundary Traversal;Vertical Order;Top View;Bottom View;Left/Right View;Symmetric Tree;Root to Node Path;LCA","","PDSA: hashing, searching","GA 18 min"],
+["Binary Trees 3","Max Width;Children Sum Property;Nodes at Distance K;Min Time to Burn Tree (H);Count Nodes Complete Tree;Build Tree Pre+In;Build Tree In+Post;Serialize/Deserialize (H);Morris Traversal;Flatten to LL","","PDSA: sorting I (selection, bubble, insertion)","GA 18 min"],
+["Binary Search Trees","Search in BST;Ceil in BST;Floor in BST;Insert into BST;Delete Node BST;Kth Smallest/Largest;Validate BST;LCA in BST;BST from Preorder;Inorder Succ/Pred;BST Iterator;Two Sum IV;Recover BST (H);Largest BST in Tree (H)","","PDSA: sorting II (merge, quick), recurrences","GA 18 min"],
+["Graphs 1","Connected Components;Cycle Undirected (BFS+DFS);01 Matrix;Number of Enclaves;Bipartite (BFS+DFS);Word Ladder I (H);Word Ladder II (H);Distinct Islands","","PDSA: graphs (BFS, DFS, topo, shortest path)","GA 18 min"],
+["Graphs 2 (directed)","Cycle Directed;Topo Sort (DFS);Kahn's Algorithm;Course Schedule I;Course Schedule II;Eventual Safe States;Alien Dictionary (H)","","AI: search (uninformed, informed)","GA 18 min"],
+["Shortest paths","Dijkstra;Shortest Path Binary Matrix;Path With Min Effort;Cheapest Flights K Stops;Network Delay Time;Ways to Arrive at Destination;Bellman-Ford;Floyd-Warshall","","AI: adversarial search + propositional logic","GA 18 min"],
+["MST + Disjoint Set","Prim's;Kruskal's;DSU (Rank + Path Compression);Provinces (DSU);Making a Connected Graph;Accounts Merge;Islands II (H);Making a Large Island (H);Most Stones Removed","","AI: predicate logic","GA 18 min"],
+["Graphs 3 (advanced)","Bridges (H);Articulation Points (H);Kosaraju SCC (H);Revise weak Qs of Day 44-47","","AI: Bayes nets, inference + AI test","GA 18 min"],
+["DP on stocks","Stock I;Stock II;Stock III (H);Stock IV (H);Stock with Cooldown;Stock with Fee","","DBMS: ER model, relational model, constraints","GA 18 min"],
+["LIS family","Print LIS;LIS O(n log n);Largest Divisible Subset;Longest String Chain;Longest Bitonic Subseq;Number of LIS (H)","","DBMS: relational algebra, tuple calculus","GA 18 min"],
+["MCM / Partition DP","Matrix Chain Mult;MCM bottom-up;Min Cost to Cut Stick (H);Burst Balloons (H);Evaluate Boolean Expr (H);Palindrome Partitioning II;Partition Array Max Sum","","DBMS: SQL","GA 18 min"],
+["DP on squares + DP revision","Max Rectangle of 1s;Count Square Submatrices;5-6 weak DP questions again","","DBMS: FDs, keys, normal forms","GA 18 min"],
+["Leftover (H) problems","Maximal Rectangles (H);LRU Cache (H);LFU Cache (H);Backtracking hard leftovers (Day 16);Arrays/BS hard leftovers","","DBMS: file organization, indexing, B+ tree","GA 18 min"],
+["Mixed contest 1","3-4 mixed problems (array, string, DP, graph) in 120 min","NQT leftovers or CodeVita PYQs","DBMS: data warehouse, OLAP, data transformation","GA 18 min"],
+["Weak-list revision","3 weakest topics x 5 questions again","","Revision: weak topics + formula sheets",""],
+["Revision 1 (arrays to strings)","Redo wrong: Arrays, Hashing, Binary Search, Strings","","Mock 1 + analysis",""],
+["Revision 2 (recursion to DP)","Redo wrong: Recursion, Sliding Window, Stack, Greedy, DP","","Mock 2 + analysis",""],
+["Revision 3 (LL, trees, graphs, heaps)","Redo wrong: Linked List, Trees, BST, Heaps, Graphs","","Mock 3 + analysis",""],
+["Mixed contest 2","3 mixed problems, 90 min, timer (CodeVita style)","","Mock 4 (DA 2025 paper, timed) + analysis",""],
+["Final mock + gap list","Full NQT-format coding mock (90 min);Final mistakes list","","Mock 5 (DA 2026 paper, timed) + final revision",""]
+];
+
+const T="3/5 3/5 4/4 3.5/4.5 4/4 5/3 4/4 5/3 4.5/3.5 5/3 5/3 4/4 4/4 4.5/3.5 5/3 5/3 4.5/3.5 4.5/3.5 3/5 4/4 4/4 3/5 4/4 3/5 3/5 3/5 3/5 4/4 4/4 4/4 4/4.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5".split(" ");
+const K="dsa-gate-tracker-v1",THEME_KEY="tracker-theme";
+const L={dsa:["DSA (A2Z)","--dsa"],nqt:["NQT sheet","--dsa"],gate:["GATE DA","--gate"],ga:["GA aptitude","--gate"]};
+const sp=s=>s?s.split(";").map(x=>({x,d:0})):[];
+const fresh=()=>({cur:1,sel:1,days:R.map((r,i)=>{const[g,d]=T[i].split("/");return{t:r[0],tm:"GATE ~"+g+"h · DSA ~"+d+"h",s:{dsa:sp(r[1]),nqt:sp(r[2]),gate:sp(r[3]),ga:sp(r[4])}}})});
+
+/* Make any saved/imported state safe to render (old saves, hand-edited backups) */
+function norm(x){
+  if(!x||!Array.isArray(x.days)||!x.days.length)return null;
+  x.days=x.days.filter(d=>d&&typeof d==="object").map(d=>{
+    const s=d.s&&typeof d.s==="object"?d.s:{};
+    for(const k of Object.keys(L))s[k]=Array.isArray(s[k])?s[k].filter(i=>i&&i.x!=null).map(i=>({x:String(i.x),d:i.d?1:0})):[];
+    return{t:String(d.t??"Day"),tm:String(d.tm??""),s};
+  });
+  if(!x.days.length)return null;
+  const clamp=(v,lo)=>Math.min(x.days.length,Math.max(lo,parseInt(v)||lo));
+  x.cur=clamp(x.cur,1);x.sel=clamp(x.sel,0);
+  return x;
+}
+
+let S=null,edit=false,confirmDel=0,rc=0;
+try{S=norm(JSON.parse(localStorage.getItem(K)))}catch(e){}
+if(!S)S=fresh();
+
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){toast("Could not save: storage is full or blocked")}};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const all=d=>[].concat(...Object.values(d.s));
+const pctOf=(a,b)=>b?Math.round(a/b*100):0;
+
+function count(keys){
+  let a=0,b=0;
+  S.days.forEach(d=>keys.forEach(k=>(d.s[k]||[]).forEach(i=>{b++;a+=i.d})));
+  return[a,b];
+}
+
+let tt;
+function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("show"),2200)}
+
+/* ---------- Theme ---------- */
+const svg=d=>`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const THEMES=["auto","light","dark"],ICON={
+  auto:svg('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>'),
+  light:svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  dark:svg('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>')};
+function applyTheme(m){
+  if(m==="auto")document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme",m);
+  $("theme").innerHTML=ICON[m];
+  $("theme").title="Theme: "+m;
+}
+let theme="auto";
+try{theme=localStorage.getItem(THEME_KEY)||"auto"}catch(e){}
+if(!THEMES.includes(theme))theme="auto";
+applyTheme(theme);
+$("theme").onclick=()=>{theme=THEMES[(THEMES.indexOf(theme)+1)%3];applyTheme(theme);try{localStorage.setItem(THEME_KEY,theme)}catch(e){}toast("Theme: "+theme)};
+
+/* ---------- Render ---------- */
+function renderSummary(){
+  const D=count(["dsa","nqt"]),G=count(["gate","ga"]);
+  const dn=S.days.filter(d=>{const a=all(d);return a.length&&a.every(i=>i.d)}).length;
+  $("hdr-stat").textContent=`${dn}/${S.days.length} days done`;
+  $("summary").innerHTML=`
+    <div class="row sp">
+      <div class="big">Day ${S.cur} <span class="mu" style="font-weight:500">of ${S.days.length}</span></div>
+      <span class="pill">${pctOf(dn,S.days.length)}% days done</span>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span style="color:var(--dsa)">DSA + NQT</span><span>${D[0]}/${D[1]} · ${pctOf(...D)}%</span></div>
+      <div class="bar"><i style="width:${pctOf(...D)}%;background:var(--dsa)"></i></div>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span style="color:var(--gate)">GATE DA + GA</span><span>${G[0]}/${G[1]} · ${pctOf(...G)}%</span></div>
+      <div class="bar"><i style="width:${pctOf(...G)}%;background:var(--gate)"></i></div>
+    </div>
+    <div class="row grow" style="margin-top:14px">
+      <button data-jump class="p">Go to today</button>
+      <button data-edit${edit?' class="p"':""} aria-pressed="${edit}">${edit?"Done editing":"Edit plan"}</button>
+    </div>`;
+}
+
+function renderNav(){
+  $("nav").innerHTML=S.days.map((d,i)=>{
+    const n=i+1,a=all(d),k=a.filter(x=>x.d).length;
+    const cls=(a.length&&k===a.length?" done":k?" part":"")+(S.sel===n?" sel":"")+(S.cur===n?" cur":"");
+    return`<button class="chip${cls}" data-go="${n}" aria-label="Day ${n}: ${esc(d.t)}, ${k} of ${a.length} done${S.cur===n?", today":""}" title="Day ${n}: ${esc(d.t)}">${n}</button>`;
+  }).join("");
+}
+
+function renderList(){
+  $("list").innerHTML=S.days.map((d,i)=>{
+    const n=i+1,a=all(d),k=a.filter(x=>x.d).length,ok=a.length&&k===a.length,o=S.sel===n;
+    let h=`<article class="dr${o?" open":""}${ok?" ok":""}" id="day-${n}">
+      <button class="dh" data-day="${n}" aria-expanded="${o}">
+        <span class="dot">${ok?"✓":n}</span>
+        <span class="dh-main">
+          <span class="d-title"><span class="t">Day ${n}: ${esc(d.t)}</span>${S.cur===n?'<span class="tag">Today</span>':""}</span>
+          ${d.tm?`<span class="mu d-sub">${esc(d.tm)}</span>`:""}
+          ${!o&&k&&!ok?`<span class="mini"><i style="width:${pctOf(k,a.length)}%"></i></span>`:""}
+        </span>
+        <span class="pill">${k}/${a.length}<span class="chev" aria-hidden="true">›</span></span>
+      </button>`;
+    if(!o)return h+"</article>";
+
+    h+=`<div class="db">
+      ${edit?`<div class="edit-fields"><input class="ed" data-title value="${esc(d.t)}" placeholder="Topic title" aria-label="Topic title"><input class="ed" data-tm value="${esc(d.tm)}" placeholder="Time allocation" aria-label="Time allocation"></div>`:""}
+      <div class="row">
+        ${S.cur===n?"":`<button class="p" data-cur>Set as today</button>`}
+        ${n>1?`<button data-step="-1" aria-label="Previous day">‹ Prev</button>`:""}
+        ${n<S.days.length?`<button data-step="1" aria-label="Next day">Next ›</button>`:""}
+        ${edit?`<button data-addday>+ Day after</button><button data-delday class="danger">Delete day</button>`:""}
+      </div>
+      <div class="sec-grid">`;
+
+    for(const key of Object.keys(L)){
+      const it=d.s[key]||[];
+      if(!it.length&&!edit)continue;
+      h+=`<div class="sec"><h3 style="color:var(${L[key][1]})"><span>${L[key][0]}</span><span>${it.filter(i=>i.d).length}/${it.length}</span></h3>`;
+      it.forEach((i,j)=>{
+        h+=edit
+          ?`<div class="er"><input class="ed" data-k="${key}" data-j="${j}" value="${esc(i.x)}" aria-label="Edit item"><button data-del="${key}:${j}" aria-label="Delete item">✕</button></div>`
+          :`<label class="it${i.d?" d":""}"><input type="checkbox" data-chk="${key}:${j}"${i.d?" checked":""}><span>${esc(i.x)}</span></label>`;
+      });
+      if(edit)h+=`<div class="er" style="margin-top:6px"><input class="ed" id="add-${key}" data-addinput="${key}" placeholder="Add item" enterkeyhint="done"><button data-add="${key}" aria-label="Add item">+</button></div>`;
+      h+=`</div>`;
+    }
+    return h+"</div></div></article>";
+  }).join("");
+}
+
+function render(){renderSummary();renderNav();renderList()}
+
+function reveal(n,smooth=true){
+  const el=$("day-"+n);
+  if(el)el.scrollIntoView({behavior:smooth?"smooth":"auto",block:"start"});
+  const c=document.querySelector(`.chip[data-go="${n}"]`);
+  if(c&&getComputedStyle($("nav")).display==="flex")c.scrollIntoView({behavior:smooth?"smooth":"auto",block:"nearest",inline:"center"});
+}
+
+function openDay(n){
+  S.sel=n;save();render();
+  requestAnimationFrame(()=>reveal(n));
+}
+
+/* ---------- Events ---------- */
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-day],[data-go],[data-step],[data-cur],[data-edit],[data-jump],[data-add],[data-del],[data-addday],[data-delday]");
+  if(!t)return;
+  const q=t.dataset,d=S.days[S.sel-1];
+  if(!("delday" in q))confirmDel=0;
+
+  if(q.day){const n=+q.day;if(S.sel===n){S.sel=0;save();render();return}openDay(n);return}
+  if(q.go){openDay(+q.go);return}
+  if(q.step){openDay(Math.min(S.days.length,Math.max(1,S.sel+ +q.step)));return}
+  if("jump" in q){openDay(S.cur);return}
+
+  if("cur" in q){S.cur=S.sel;toast(`Day ${S.cur} set as today`)}
+  else if("edit" in q)edit=!edit;
+  else if(q.add){addItem(q.add);return}
+  else if(q.del){const[k,j]=q.del.split(":");d.s[k].splice(+j,1)}
+  else if("addday" in q){S.days.splice(S.sel,0,{t:"New day",tm:"Custom schedule",s:{dsa:[],nqt:[],gate:[],ga:[]}});if(S.cur>S.sel)S.cur++;S.sel++}
+  else if("delday" in q){
+    if(S.days.length<2)return toast("Can't delete the last day");
+    if(!confirmDel){confirmDel=1;t.textContent="Tap again to delete";return}
+    confirmDel=0;
+    const gone=S.sel;S.days.splice(gone-1,1);
+    if(S.cur>gone)S.cur--;
+    S.sel=Math.min(gone,S.days.length);S.cur=Math.min(Math.max(S.cur,1),S.days.length);
+  }
+  save();render();
+});
+
+function addItem(k){
+  const inp=$("add-"+k),v=inp.value.trim(),d=S.days[S.sel-1];
+  if(!v||!d)return;
+  (d.s[k]=d.s[k]||[]).push({x:v,d:0});
+  save();render();
+  const again=$("add-"+k);if(again)again.focus();
+}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&e.target.dataset&&e.target.dataset.addinput){e.preventDefault();addItem(e.target.dataset.addinput)}
+});
+
+document.addEventListener("change",e=>{
+  const t=e.target,d=S.days[S.sel-1];
+  if(!d)return;
+  if(t.dataset.chk){
+    const[k,j]=t.dataset.chk.split(":");
+    d.s[k][+j].d=t.checked?1:0;save();
+    const y=window.scrollY;render();window.scrollTo(0,y);
+    const a=all(d);if(t.checked&&a.length&&a.every(i=>i.d))toast(`Day ${S.sel} complete 🎉`);
+  }
+  else if(t.dataset.k){d.s[t.dataset.k][+t.dataset.j].x=t.value;save()}
+  else if("title" in t.dataset){d.t=t.value;save();renderNav()}
+  else if("tm" in t.dataset){d.tm=t.value;save()}
+});
+
+/* ---------- Backup ---------- */
+const ta=$("ta"),msg=$("msg");
+$("exp").onclick=async()=>{
+  const txt=JSON.stringify(S);
+  ta.hidden=false;$("go").hidden=true;$("pick").hidden=true;ta.value=txt;
+  let note="Backup file downloaded.";
+  try{
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([txt],{type:"application/json"}));
+    a.download=`tracker-backup-${new Date().toISOString().slice(0,10)}.json`;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }catch(e){note="Download failed."}
+  try{await navigator.clipboard.writeText(txt);note+=" Also copied to clipboard."}catch(e){ta.select()}
+  msg.textContent=note;
+};
+$("imp").onclick=()=>{ta.hidden=false;$("go").hidden=false;$("pick").hidden=false;ta.value="";msg.textContent="Paste backup text or choose a file.";ta.focus()};
+$("pick").onclick=()=>$("file").click();
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;ta.value=await f.text();e.target.value="";msg.textContent="File loaded. Tap Apply import."};
+$("go").onclick=()=>{
+  try{
+    const x=norm(JSON.parse(ta.value));
+    if(!x)throw 0;
+    S=x;save();render();
+    ta.hidden=true;$("go").hidden=true;$("pick").hidden=true;msg.textContent="";
+    toast("Backup imported");
+  }catch(e){msg.textContent="That doesn't look like a valid backup."}
+};
+$("rst").onclick=()=>{
+  if(!rc){rc=1;$("rst").textContent="Tap again to erase";setTimeout(()=>{rc=0;$("rst").textContent="Reset"},4000);return}
+  S=fresh();save();rc=0;$("rst").textContent="Reset";edit=false;render();toast("Plan reset");
+};
+
+/* ---------- Start ---------- */
+render();
+if(S.sel)requestAnimationFrame(()=>reveal(S.sel,false));
+
+/* Service worker: when a new version is deployed, reload once so the latest page shows */
+if("serviceWorker" in navigator){
+  const hadController=!!navigator.serviceWorker.controller;
+  let reloaded=false;
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(hadController&&!reloaded){reloaded=true;location.reload()}});
+  navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>r.update()).catch(()=>{});
+}
+</script>
+</body>
+</html>
