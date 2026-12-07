@@ -529,7 +529,8 @@ const R=[
 
 const T="3/5 3/5 4/4 3.5/4.5 4/4 5/3 4/4 5/3 4.5/3.5 5/3 5/3 4/4 4/4 4.5/3.5 5/3 5/3 4.5/3.5 4.5/3.5 3/5 4/4 4/4 3/5 4/4 3/5 3/5 3/5 3/5 4/4 4/4 4/4 4/4.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 3/5.5 3/5.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 3/5.5 4/4.5 4/4.5 4/4.5 3/5.5 3/5.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5 5.5/3.5".split(" ");
 const K="dsa-gate-tracker-v1",THEME_KEY="tracker-theme";
-const LEGACY_MIGRATION_KEY=K+"-legacy-migrated";
+// Progress is stored only under a user-specific key after authentication.
+// The old global K key is intentionally not used for account migration.
 const L={dsa:["DSA (A2Z)","--dsa"],nqt:["NQT sheet","--dsa"],gate:["GATE DA","--gate"],ga:["GA aptitude","--gate"]};
 const sp=s=>s?s.split(";").map(x=>({x,d:0})):[];
 const fresh=()=>({cur:1,sel:1,days:R.map((r,i)=>{const[g,d]=T[i].split("/");return{t:r[0],tm:"GATE ~"+g+"h · DSA ~"+d+"h",s:{dsa:sp(r[1]),nqt:sp(r[2]),gate:sp(r[3]),ga:sp(r[4])}}})});
@@ -548,9 +549,9 @@ function norm(x){
   return x;
 }
 
-let S=null,edit=false,confirmDel=0,rc=0;
-try{S=norm(JSON.parse(localStorage.getItem(K)))}catch(e){}
-if(!S)S=fresh();
+// Never hydrate a signed-in account from the old shared browser key.
+// The correct account state is loaded after Supabase identifies the user.
+let S=fresh(),edit=false,confirmDel=0,rc=0;
 
 const $=id=>document.getElementById(id);
 let sb=null,currentUser=null,cloudReady=false,cloudTimer=null,authBusy=false;
@@ -560,9 +561,11 @@ const setSyncStatus=m=>{const el=$("sync-status");if(el)el.textContent=m};
 const setAuthError=m=>{const el=$("auth-error");if(el)el.textContent=m||""};
 const userCacheKey=id=>USER_CACHE_PREFIX+id;
 const saveLocal=()=>{
+  // Cache only against the authenticated user's UUID. Never write progress
+  // to a shared key, which could leak it when another account signs in.
+  if(!currentUser)return;
   try{
-    localStorage.setItem(K,JSON.stringify(S));
-    if(currentUser)localStorage.setItem(userCacheKey(currentUser.id),JSON.stringify(S));
+    localStorage.setItem(userCacheKey(currentUser.id),JSON.stringify(S));
   }catch(e){toast("Could not save locally: storage is full or blocked")}
 };
 const scheduleCloudSave=()=>{
@@ -613,14 +616,10 @@ async function pullOrMigrate(user){
     saveLocal();
     setSyncStatus("Synced");
   }else{
+    // No cloud row yet: use only this exact account's private local cache.
+    // Do not import the legacy global key; it may belong to another account.
     let initial=null;
     try{initial=norm(JSON.parse(localStorage.getItem(userCacheKey(user.id))))}catch(e){}
-    if(!initial){
-      const migrated=localStorage.getItem(LEGACY_MIGRATION_KEY)==="1";
-      if(!migrated){
-        try{initial=norm(JSON.parse(localStorage.getItem(K)))}catch(e){}
-      }
-    }
     S=initial||fresh();
     const {error:writeError}=await sb.from("user_tracker_data").upsert({
       user_id:user.id,data:S,updated_at:new Date().toISOString()
@@ -628,8 +627,6 @@ async function pullOrMigrate(user){
     if(writeError)throw writeError;
     try{
       localStorage.setItem(userCacheKey(user.id),JSON.stringify(S));
-      localStorage.setItem(LEGACY_MIGRATION_KEY,"1");
-      localStorage.setItem(K,JSON.stringify(S));
     }catch(e){}
     setSyncStatus("First sync complete");
   }
